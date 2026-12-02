@@ -37,6 +37,8 @@ Item {
   property string themeRows: ""
   property bool themeMode: false
   property bool themeOpenPending: false
+  property bool backgroundMode: false
+  property bool backgroundOpenPending: false
   // The stock theme switcher supplies preview-cache paths. Other image
   // picker clients (wallpapers, screenshots, etc.) retain the original UI.
   readonly property bool themeCollections: showLabels && imageArray.length > 0
@@ -210,6 +212,13 @@ Item {
       return
     }
 
+    if (backgroundMode) {
+      backgroundMode = false
+      root.opened = false
+      if (path) Util.execArgv(["omarchy-theme-bg-set", path])
+      return
+    }
+
     if (!path || !selectionFile) {
       cancel()
       return
@@ -229,6 +238,8 @@ Item {
   function cancel() {
     themeMode = false
     themeOpenPending = false
+    backgroundMode = false
+    backgroundOpenPending = false
 
     if (requestActive)
       finishDoneFile(doneFile)
@@ -243,6 +254,8 @@ Item {
     requestSerial += 1
     themeMode = false
     themeOpenPending = false
+    backgroundMode = false
+    backgroundOpenPending = false
 
     if (requestActive)
       finishDoneFile(doneFile)
@@ -280,6 +293,8 @@ Item {
     requestSerial += 1
     themeMode = false
     themeOpenPending = false
+    backgroundMode = false
+    backgroundOpenPending = false
 
     imageDirs = nextImageDirs
     imageRows = nextImageRows
@@ -381,6 +396,10 @@ Item {
       openThemes()
       return
     }
+    if (args.source === "backgrounds") {
+      openBackgrounds()
+      return
+    }
     var dirs = String(args.imageDirs || imageDirs)
     var rows = String(args.imageRows || "")
     var sel = String(args.selectedImage || selectedImage)
@@ -395,12 +414,52 @@ Item {
     cancel()
   }
 
+  function openBackgrounds() {
+    closeSelector("")
+    backgroundOpenPending = true
+    if (backgroundRowsProc.running) {
+      backgroundRowsProc.queuedSerial = requestSerial
+      return
+    }
+    backgroundRowsProc.activeSerial = requestSerial
+    backgroundRowsProc.running = true
+  }
+
+  function loadBackgroundRows(output, serial) {
+    if (!backgroundOpenPending || serial !== requestSerial) return
+    backgroundOpenPending = false
+    var lines = String(output || "").split("\n")
+    var selected = lines.shift()
+    var rows = lines.join("\n").trim()
+    if (!rows) return
+    openSelector("", rows, selected, "", "", false, false)
+    backgroundMode = true
+  }
+
+  Process {
+    id: backgroundRowsProc
+    property int activeSerial: 0
+    property int queuedSerial: 0
+    command: ["bash", "-c", 'readlink -f -- "$HOME/.local/state/omarchy/current/background" || printf "\\n"; exec omarchy-theme-bg-switcher --print-rows']
+    stdout: StdioCollector {
+      onStreamFinished: root.loadBackgroundRows(String(text || ""), backgroundRowsProc.activeSerial)
+    }
+    onExited: {
+      var serial = queuedSerial
+      queuedSerial = 0
+      if (serial && serial === root.requestSerial && root.backgroundOpenPending) {
+        activeSerial = serial
+        running = true
+      }
+    }
+  }
+
   function preloadRows(nextImageRows, nextSelectedImage, nextShowLabels, nextFilterable) {
     // Theme/background set hooks can warm selector rows after a picker was
     // dismissed. Ignore those preloads while a user-visible request is open;
     // otherwise the preload resets layoutSettled without revealing again,
     // leaving only the fullscreen scrim.
-    if (opened || requestActive) return
+    if (opened || requestActive || backgroundOpenPending) return
 
     requestSerial += 1
     imageRows = nextImageRows
